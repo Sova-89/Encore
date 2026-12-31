@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.7.0
+
+Everything since 1.0.3.
+
+**New**
+
+- **Symphony of Pharloom 1.0.0** is supported, with its DLC bosses. Pantheon 5 there is ten ready segments in the order of the fifth symphony. Gods of Pharloom works as before.
+- **Presets tab**: challenges in one press (0lv, 04, AB, NMA and others). They can be combined, and "Restore my build" returns your build.
+- The boss lists that used to be called presets are now called **segments**. Your lists stay where they were.
+- **A page for each boss** with its settings. Many more bosses have attack switches, the DLC ones too. New settings: start from a chosen phase, health of each phase, pause between attacks, damage to Hornet, starting silk, gear for the fight.
+- **Plasmidia's healing**: turn it off or set the shield health, heal amount, duration, health threshold and the number of attacks between heals. She does not heal in her fifth phase, as in the game.
+- **Gamepad**: hold L3 to open the window; everything works without a mouse.
+- **Delete** restarts the segment from its first boss.
+- **Needle damage** of your own, endless tools and endless flask refills on the Bindings tab.
+- In the settings file: a teleport point, a freeze with hitboxes on a hit, a mark while Hornet is invulnerable.
+
+**Fixed**
+
+- The hit counter counted one hit twice in some fights, and did not count at all with DebugMod's Infinite HP.
+- The game time could stay frozen after a room change in the middle of a hit.
+- Escape closes the Encore window and no longer opens the pause menu.
+- The first load of a save after starting the game no longer empties the silk.
+
+Share strings from older versions still work.
+
+## 1.0.3
+
+- Gods of Pharloom is now a Thunderstore dependency (the package GodOfPharloom by SSEMODS), so a mod manager installs it together with Encore. The description no longer sends you to GitHub for it.
+- The code is the same as 1.0.2.
+
 ## 1.0.2
 
 The first numbered release (before it, Thunderstore had 0.5.0 and GitHub had no release). The code is the same as 0.29.1, only the version number changed. What Encore does now, compared with 0.5.0:
