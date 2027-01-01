@@ -92,7 +92,7 @@ internal static class PhaseMarks
 		{
 			return;
 		}
-		if (!Runner.Active)
+		if (!Runner.InFight)
 		{
 			Disarm();
 			return;

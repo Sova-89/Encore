@@ -13,6 +13,8 @@ internal static class GameSpeed
 
 	private static float factor = 1f;
 
+	private static float boost = 1f;       // вступление босса (FightStart.cs), поверх скорости игрока
+
 	private static bool failed;
 
 	private static int calls;
@@ -47,9 +49,20 @@ internal static class GameSpeed
 		}
 	}
 
+	/// Временное ускорение, в проценты скорости игры не входит.
+	internal static void Boost(float times)
+	{
+		if (times == boost || failed)
+		{
+			return;
+		}
+		boost = times;
+		Refresh();
+	}
+
 	internal static void Tick()
 	{
-		if (factor == 1f || failed)
+		if (factor * boost == 1f || failed)
 		{
 			return;
 		}
@@ -100,6 +113,7 @@ internal static class GameSpeed
 		}
 		failed = true;
 		factor = 1f;
+		boost = 1f;
 		Plugin.Log.LogError("Скорость игры: перехват сломался, скорость выключена: " + ex);
 		Plugin.Toast(L.T("Скорость игры сломалась и выключена (подробности в журнале)", "Game speed broke and is switched off (see the log)"), 8f);
 		try
@@ -125,7 +139,7 @@ internal static class GameSpeed
 
 	private static void Apply()
 	{
-		if (failed || factor == 1f)
+		if (failed || factor * boost == 1f)
 		{
 			written = 0f;
 			return;
@@ -136,7 +150,7 @@ internal static class GameSpeed
 			written = 0f;
 			return;
 		}
-		Time.timeScale = timeScale * factor;
+		Time.timeScale = timeScale * factor * boost;
 		written = Time.timeScale;
 	}
 }

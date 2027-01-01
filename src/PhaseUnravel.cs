@@ -86,7 +86,7 @@ internal static class PhaseUnravel
 			return;
 		}
 		float unscaledTime = Time.unscaledTime;
-		if (!Runner.Active)
+		if (!Runner.InFight)
 		{
 			Disarm();
 		}

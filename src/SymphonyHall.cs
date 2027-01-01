@@ -43,12 +43,21 @@ namespace Encore
         readonly Func<object> gearBefore;
         readonly Action<object> gearAfter;
 
+        // Появились после Symphony 1.0.6. Без них бой от статуи для Encore не виден, а сегмент после смерти начинается через зал.
+        readonly Func<string> statue;
+        readonly Func<int> statueDiff;
+        readonly Action noMark;
+        readonly Func<bool> restartStatue;
+        readonly Dictionary<string, BossScene> byNative = new Dictionary<string, BossScene>();
+
         Dictionary<string, BossScene> bosses;
         readonly Dictionary<string, Row> untouched = new Dictionary<string, Row>();
         BossScene[] playing;
         string[] diffs = new string[0];
         int[] entryOf = new int[0];
         bool heroDead;
+
+        SymphonyWalk walk;      // null: эта Symphony устроена иначе, быстрого перехода нет
 
         sealed class Row { internal int[] Phases; internal int Full; }
 
@@ -93,6 +102,39 @@ namespace Encore
             On("FightWon", delegate { Runner.OnNextBoss(); });
             On("Cleared", delegate { Runner.OnEndSequence(); });
             On("HeroDied", delegate { heroDead = true; Runner.OnPlayerDead(); });
+
+            try { walk = new SymphonyWalk(api.DeclaringType); }
+            catch (Exception ex) { Plugin.Log.LogWarning("Быстрый переход с этой Symphony не работает: " + ex.Message); }
+
+            FieldInfo again = api.GetField("Again", BindingFlags.Public | BindingFlags.Static);
+            if (again == null || again.FieldType != typeof(Func<bool, bool>) || api.GetProperty("StatueFight") == null)
+            {
+                Plugin.Log.LogWarning("Эта Symphony не умеет мгновенный перезапуск и настройки в бою от статуи: нужна версия новее 1.0.6.");
+                return;
+            }
+            statue = Get<string>("StatueFight");
+            statueDiff = Get<int>("StatueDifficulty");
+            noMark = Call<Action>("NoMark");
+            restartStatue = Call<Func<bool>>("RestartStatue");
+            again.SetValue(null, new Func<bool, bool>(Again));
+            FieldInfo hold = api.GetField("Hold", BindingFlags.Public | BindingFlags.Static);
+            if (hold != null) hold.SetValue(null, new Func<bool>(delegate { return Practice.Frozen; }));
+        }
+
+        // Symphony спрашивает на чёрном экране после смерти (или после победы у статуи): начать заново прямо сейчас?
+        bool Again(bool won)
+        {
+            try
+            {
+                if (running())
+                {
+                    if (won || playing == null || !Runner.AgainAfterDeath()) return false;
+                    heroDead = false;
+                    return true;
+                }
+                return statue() != null ? StatueFight.Wanted(won) : !won && QoL.PantheonAgain.Value;
+            }
+            catch (Exception ex) { Plugin.Caught("SymphonyHall/Again", ex); return false; }
         }
 
         Func<T> Get<T>(string name)
@@ -124,10 +166,11 @@ namespace Encore
                     string key;
                     if (!toEncore.TryGetValue(name, out key)) key = name;
                     var b = new BossScene { Key = key, sceneName = sceneOf(name), Native = name };
+                    byNative[name] = b;
                     if (name == MossTwo) two = b; else map[key] = b;
                 }
                 BossScene moss;
-                if (two != null && map.TryGetValue("Moss Mother", out moss)) moss.ascendedVersion = two;
+                if (two != null && map.TryGetValue("Moss Mother", out moss)) { moss.ascendedVersion = two; two.Key = moss.Key; }
                 map[Tokens.Rest] = new BossScene { Key = Tokens.Rest, sceneName = "SymphonyRest", sceneType = BossScene.SceneType.Rest };
                 bosses = map;
                 return map;
@@ -220,6 +263,66 @@ namespace Encore
         internal override void End()
         {
             if (!stop()) Plugin.Log.LogWarning("Symphony не закончила сегмент.");
+        }
+
+        internal override bool CanStart(Vector3 hero) { return whyNot().Length == 0; }
+
+        // ---- бой от статуи ---------------------------------------------------------
+
+        internal override BossScene Statue
+        {
+            get
+            {
+                string name = statue == null ? null : statue();
+                BossScene b;
+                return name != null && Bosses.Count > 0 && byNative.TryGetValue(name, out b) ? b : null;
+            }
+        }
+
+        internal override string StatueDifficulty { get { return Tokens.Difficulties[Mathf.Clamp(statueDiff(), 0, Tokens.Difficulties.Length - 1)]; } }
+        internal override void NoMark() { noMark(); }
+        internal override bool RestartStatue() { return restartStatue != null && restartStatue(); }
+        internal override bool RestartsItself { get { return true; } }
+
+        // ---- быстрый переход ---------------------------------------------------------
+
+        internal override bool HasPlaces { get { return walk != null; } }
+        internal override bool InAtrium { get { return inRoom() && walk.Scene == SymphonyWalk.Atrium; } }
+        internal override string NearestDoor()
+        {
+            HeroController hero = HeroController.SilentInstance;
+            return hero == null ? null : walk.NearestDoor(hero.transform.position);
+        }
+
+        string CannotWalk()
+        {
+            string why = whyNot();
+            if (why == "room") return L.T("Переход работает только в Атриуме и в Зале.", "Quick travel works only in the Atrium and the Hall.");
+            return why.Length > 0 ? L.T("Подожди, идёт переход или бой", "Wait, a transition or a fight is running") : null;
+        }
+
+        internal override string Go(string place)
+        {
+            string why = CannotWalk();
+            if (why != null) return why;
+            if (place == Places.HallPlace) walk.Go(SymphonyWalk.Hall, null);
+            else walk.Go(SymphonyWalk.Atrium, "Spawn_" + place.Substring("Door_".Length));
+            return null;
+        }
+
+        internal override bool HasStatue(string boss)
+        {
+            BossScene b;
+            return walk != null && Bosses.TryGetValue(boss, out b) && b.Native != null && walk.StatueOf((string)b.Native) != null;
+        }
+
+        internal override string GoStatue(string boss)
+        {
+            string why = CannotWalk();
+            if (why != null) return why;
+            if (!HasStatue(boss)) return L.T("У этого босса нет статуи.", "This boss has no statue.");
+            walk.GoStatue((string)Bosses[boss].Native);
+            return null;
         }
 
         // ---- здоровье: в Symphony оно одно на все сложности --------------------------

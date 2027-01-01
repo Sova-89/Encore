@@ -27,6 +27,7 @@ internal static class PracticeTakeHealth
 	{
 		if (amount > 0)
 		{
+			HurtLog.OnHurt();
 			Practice.OnHit();
 		}
 	}

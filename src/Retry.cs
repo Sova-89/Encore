@@ -4,9 +4,12 @@ namespace Encore;
 
 internal static class Retry
 {
-	private const float Delay = 1.5f;
+	private const float Delay = 0.2f;
 
-	private const float Step = 0.5f;
+	// Пауза после загрузки зала: быстрее нельзя, годхом ещё расставляет свои двери и статуи
+	private const float AfterLoad = 0.5f;
+
+	private const float Step = 0.1f;
 
 	private const float Timeout = 20f;
 
@@ -26,8 +29,8 @@ internal static class Retry
 	{
 		preset = toRun;
 		attempt = failedAttempt;
-		checkAt = Time.unscaledTime + 1.5f;
-		giveUpAt = Time.unscaledTime + 20f;
+		checkAt = Time.unscaledTime + Delay;
+		giveUpAt = Time.unscaledTime + Timeout;
 	}
 
 	internal static void Cancel()
@@ -54,17 +57,17 @@ internal static class Retry
 		float unscaledTime = Time.unscaledTime;
 		if (unscaledTime > giveUpAt)
 		{
-			Plugin.Log.LogInfo("«" + Retry.preset.Name + "»: перезапуск после смерти отменён — Хорнет не вернулась в зал за " + 20f + " с");
+			Plugin.Log.LogInfo("«" + Retry.preset.Name + "»: перезапуск после смерти отменён — Хорнет не вернулась в зал за " + Timeout + " с");
 			Retry.preset = null;
 		}
 		else
 		{
-			if (unscaledTime < checkAt || unscaledTime < sceneLoadedAt + 1.5f)
+			if (unscaledTime < checkAt || unscaledTime < sceneLoadedAt + AfterLoad)
 			{
 				return;
 			}
-			checkAt = unscaledTime + 0.5f;
-			if (HeroReady())
+			checkAt = unscaledTime + Step;
+			if (HeroReady() && Hall.Any && Hall.Now.CanStart(HeroController.SilentInstance.transform.position))
 			{
 				Preset preset = Retry.preset;
 				int num = attempt;
@@ -78,7 +81,7 @@ internal static class Retry
 		}
 	}
 
-	private static bool HeroReady()
+	internal static bool HeroReady()
 	{
 		if (Plugin.MenuOpen)
 		{

@@ -67,7 +67,7 @@ internal static class HealFx
 		{
 			return;
 		}
-		if (!Runner.Active)
+		if (!Runner.InFight)
 		{
 			Disarm();
 			return;

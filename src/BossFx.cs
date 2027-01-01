@@ -394,7 +394,7 @@ internal static class BossFx
 
 	internal static void Tick()
 	{
-		if (saved.Count > 0 && !Runner.Active)
+		if (saved.Count > 0 && !Runner.InFight)
 		{
 			Restore();
 		}
@@ -419,7 +419,7 @@ internal static class BossFx
 			return;
 		}
 		nextTry = unscaledTime + 0.15f;
-		if (!Runner.Active)
+		if (!Runner.InFight)
 		{
 			boss = null;
 			return;

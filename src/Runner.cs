@@ -99,6 +99,9 @@ internal static class Runner
 		}
 	}
 
+	/// Идёт бой, в котором действуют настройки Encore: сегмент или бой от статуи.
+	internal static bool InFight => Active || StatueFight.Tuned;
+
 	/// Сегмент запущен и ещё не разобран (в том числе когда годхом его уже закончил).
 	internal static bool Started => seq != null;
 
@@ -138,7 +141,7 @@ internal static class Runner
 		return Names.Display(boss);
 	}
 
-	private static BossScene Resolve(Entry e)
+	internal static BossScene Resolve(Entry e)
 	{
 		//IL_0045: Unknown result type (might be due to invalid IL or missing references)
 		//IL_004b: Invalid comparison between Unknown and I4
@@ -242,6 +245,7 @@ internal static class Runner
 
 	private static void BeginAttempt()
 	{
+		FightTimer.NewRun();
 		//IL_017a: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0180: Invalid comparison between Unknown and I4
 		string[] array = new string[seq.Length];
@@ -358,7 +362,62 @@ internal static class Runner
 		}
 	}
 
+	/// Босс сегмента, который идёт сейчас. null: сегмент не идёт.
+	internal static BossScene SceneNow
+	{
+		get
+		{
+			int i = Active ? BossSequence.currentSequenceSceneIndex : -1;
+			return (i >= 0 && i < seq.Length) ? seq[i] : null;
+		}
+	}
+
+	internal static string BossNow
+	{
+		get
+		{
+			int i = Active ? BossSequence.currentSequenceSceneIndex : -1;
+			return (entries != null && i >= 0 && i < entries.Count) ? entries[i].Boss : null;
+		}
+	}
+
+	/// У этого боя сегмента есть настройки босса.
+	internal static bool TunedNow
+	{
+		get
+		{
+			int i = Active ? BossSequence.currentSequenceSceneIndex : -1;
+			return entries != null && i >= 0 && i < entries.Count && entries[i].HasSettings;
+		}
+	}
+
+	internal static bool PracticeNow => Active && run != null && run.Practice;
+
 	internal static void OnSceneLoaded(string sceneName)
+	{
+		ArmFight(sceneName);
+		if (roomNow != null && sceneName.Length > roomNow.Length && sceneName.StartsWith(roomNow, StringComparison.Ordinal))
+		{
+			return; // часть той же комнаты (например «…_boss»), бой уже мог начаться
+		}
+		roomNow = sceneName;
+		try
+		{
+			BossHp.OnSceneLoaded();
+			HurtLog.OnSceneLoaded();
+			HitShapes.OnSceneLoaded();
+			FightTimer.OnSceneLoaded();
+			FightStart.OnSceneLoaded(sceneName);
+		}
+		catch (Exception ex)
+		{
+			Plugin.Caught("OnSceneLoaded/FightStart", ex);
+		}
+	}
+
+	private static string roomNow;
+
+	private static void ArmFight(string sceneName)
 	{
 		betweenBosses = false;
 		try
@@ -428,6 +487,14 @@ internal static class Runner
 		}
 		if (!Active)
 		{
+			try
+			{
+				StatueFight.OnSceneLoaded(sceneName);
+			}
+			catch (Exception ex11)
+			{
+				Plugin.Caught("OnSceneLoaded/StatueFight", ex11);
+			}
 			return;
 		}
 		int currentSequenceSceneIndex = BossSequence.currentSequenceSceneIndex;
@@ -543,6 +610,7 @@ internal static class Runner
 
 	internal static void OnNextBoss()
 	{
+		BossHp.OnWon();
 		if (Active)
 		{
 			betweenBosses = true;
@@ -612,6 +680,10 @@ internal static class Runner
 
 	internal static void RequestRestart()
 	{
+		if (!Started && StatueFight.RestartByKey())
+		{
+			return;
+		}
 		if (!Active || run == null)
 		{
 			Plugin.Toast(L.T("Сегмент не идёт.", "No segment is running."), 2f);
@@ -634,10 +706,33 @@ internal static class Runner
 
 	internal static void OnPlayerDead()
 	{
+		BossHp.OnDead();
 		if (Active)
 		{
 			heroDied = true;
 		}
+		else
+		{
+			StatueFight.OnDead();
+		}
+	}
+
+	/// Годхом уже на чёрном экране после смерти и может сразу начать сегмент заново. true: начинаем.
+	internal static bool AgainAfterDeath()
+	{
+		if (!Active || run == null || stopRequested || !Plugin.RestartsOnDeath)
+		{
+			return false;
+		}
+		run.Died();
+		Stats.Save();
+		attempt++;
+		ToolItemManager.TryReplenishTools(doReplenish: true, ToolItemManager.ReplenishMethod.BenchSilent);
+		hudLine = null;
+		BeginAttempt();
+		Plugin.Log.LogInfo("«" + presetName + "»: смерть — сегмент сразу заново, попытка " + attempt);
+		Plugin.Toast(L.T("Смерть — сегмент заново · попытка ", "Death — restarting · attempt ") + attempt, 3f);
+		return true;
 	}
 
 	internal static void Tick()
@@ -645,6 +740,7 @@ internal static class Runner
 		BossFx.Tick();
 		if (seq == null)
 		{
+			StatueFight.Tick();
 			Hall.Look(atOnce: false);
 			Retry.Tick();
 			return;
@@ -762,6 +858,14 @@ internal static class Runner
 
 	internal static void OnEndSequence()
 	{
+		if (!BossSequence.isHeroDead)
+		{
+			BossHp.OnWon();
+		}
+		if (!Started && !BossSequence.isHeroDead)
+		{
+			StatueFight.OnWon();
+		}
 		if (!stopping && Active && !BossSequence.isHeroDead && run != null)
 		{
 			run.Hits(BossSequence.hitCounter);
@@ -800,7 +904,7 @@ internal static class Runner
 		//IL_00e1: Invalid comparison between Unknown and I4
 		if (!Active)
 		{
-			return null;
+			return StatueFight.HudLine();
 		}
 		int currentSequenceSceneIndex = BossSequence.currentSequenceSceneIndex;
 		if (currentSequenceSceneIndex < 0 || currentSequenceSceneIndex >= seq.Length)

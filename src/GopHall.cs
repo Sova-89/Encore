@@ -22,8 +22,11 @@ namespace Encore
         object played;            // массив, отданный GoP
         BossScene[] playedSeq;    // и наш список, из которого он сделан
 
+        internal static GopHall Me { get; private set; }
+
         internal GopHall()
         {
+            Me = this;
             Harmony.CreateAndPatchAll(typeof(GopPatches), "sova.encore.gop");
         }
 
@@ -110,6 +113,60 @@ namespace Encore
         }
 
         internal override void End() { Gop.BossSequence.EndSequence(); }
+        internal override bool CanStart(Vector3 hero) { return NearestGate(hero) != null; }
+
+        // ---- бой от статуи ---------------------------------------------------------
+
+        Gop.BossScene statue;     // последний бой от статуи: GoP забывает его, как только он кончился
+        string statueDiff, statueEntry, statueScene;
+        BossScene statueMine;
+        bool noMark;
+
+        internal override BossScene Statue
+        {
+            get
+            {
+                if (!Gop.BossSequence.isInSequence || Gop.BossSequence.sequenceType != Gop.BossSequence.SequenceType.HoG) return null;
+                Gop.BossScene b = Gop.BossSequence.currentSequenceScene;
+                if (b == null) return null;
+                string diff = Gop.BossSequence.currentDifficultMode;
+                if (b != statue || diff != statueDiff || statueMine == null)
+                {
+                    statue = b;
+                    statueDiff = diff;
+                    statueMine = Mine(b, diff != Tokens.Attuned);
+                }
+                statueEntry = Gop.BossSequence.backEntry;
+                statueScene = Gop.BossSequence.backScene;
+                return statueMine;
+            }
+        }
+
+        BossScene Mine(Gop.BossScene b, bool hard)
+        {
+            foreach (BossScene mine in Bosses.Values)
+                if (ReferenceEquals(mine.Native, b)) return hard && mine.ascendedVersion != null ? mine.ascendedVersion : mine;
+            return null;
+        }
+
+        internal override string StatueDifficulty { get { return statueDiff; } }
+        internal override void NoMark() { noMark = true; }
+
+        internal override bool RestartStatue()
+        {
+            if (statue == null) return false;
+            noMark = false;
+            Gop.BossSequence.SetSequence(new[] { statue }, statueEntry, statueScene, Gop.BossSequence.SequenceType.HoG, statueDiff);
+            return true;
+        }
+
+        /// GoP сейчас запишет отметку: у боя с настройками Encore её быть не должно.
+        internal void BeforeEnd()
+        {
+            if (noMark && Gop.BossSequence.sequenceType == Gop.BossSequence.SequenceType.HoG && !Gop.BossSequence.isHeroDead)
+                Gop.BossSequence.sequenceType = Gop.BossSequence.SequenceType.None;
+            noMark = false;
+        }
 
         static bool AnyGate()
         {
@@ -217,6 +274,7 @@ namespace Encore
         static void BeforeEndSequence()
         {
             try { Runner.OnEndSequence(); } catch (Exception ex) { Plugin.Caught("EndSequence", ex); }
+            try { if (GopHall.Me != null) GopHall.Me.BeforeEnd(); } catch (Exception ex) { Plugin.Caught("EndSequence/NoMark", ex); }
         }
     }
 }

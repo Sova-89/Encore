@@ -231,6 +231,8 @@ internal sealed class Menu
 
 	private bool showTemplates;
 
+	private bool showQoL;
+
 	private string templateSeen;
 
 	private const float FrameX0 = 40f;
@@ -329,7 +331,7 @@ internal sealed class Menu
 
 	private const float TabGap = 8f;
 
-	private const int TabCount = 5;
+	private const int TabCount = 6;
 
 	private const float Foot = 46f;
 
@@ -484,7 +486,7 @@ internal sealed class Menu
 		Gamepad.Core.Reset();
 	}
 
-	private int TabNow => showTemplates ? 4 : (showBuild ? 3 : (showBosses ? 2 : (showStats ? 1 : 0)));
+	private int TabNow => showQoL ? 5 : (showTemplates ? 4 : (showBuild ? 3 : (showBosses ? 2 : (showStats ? 1 : 0))));
 
 	private void SetTab(int tab)
 	{
@@ -492,6 +494,8 @@ internal sealed class Menu
 		showBosses = tab == 2;
 		showBuild = tab == 3;
 		showTemplates = tab == 4;
+		showQoL = tab == 5;
+		catching = null;
 		needleText = null;
 	}
 
@@ -500,6 +504,7 @@ internal sealed class Menu
 		Open = true;
 		Gamepad.Opened(byPad);
 		status = "";
+		catching = null;
 		openedAt = Time.unscaledTime;
 		long timestamp = Stopwatch.GetTimestamp();
 		Hall.Look(atOnce: true);
@@ -533,6 +538,7 @@ internal sealed class Menu
 			return;
 		}
 		Open = false;
+		Picture.StopCompare();
 		SyncBlocker();
 		Cursor.visible = cursorWasVisible;
 		Cursor.lockState = cursorWasLocked;
@@ -542,6 +548,17 @@ internal sealed class Menu
 	// На шаг назад: открыта страница босса — к списку, иначе закрыть окно
 	internal void Back(string why)
 	{
+		if (Picture.Comparing)
+		{
+			Picture.StopCompare();
+			return;
+		}
+		if (CatchingKey)
+		{
+			catching = null;
+			status = "";
+			return;
+		}
 		if (showBosses && PageOpen)
 		{
 			ClosePage();
@@ -976,6 +993,11 @@ internal sealed class Menu
 		if (PageOpen)
 		{
 			bool flag = Gamepad.Button(R(num2 - num4, 149f, num4, 28f), Theme.Caps(L.T("Назад к списку", "Back to the list")), Theme.GhostSmall);
+			string bossHere = pageBoss ?? pageEntry.Boss;
+			if (Hall.Any && Hall.Now.HasStatue(bossHere) && Gamepad.Button(R(num2 - 2f * num4 - 8f, 149f, num4, 28f), Theme.Caps(L.T("К статуе", "To the statue")), Theme.GhostSmall))
+			{
+				Travel(Places.GoStatue(bossHere));
+			}
 			Rect view = R(38f, 192f, num - 20f, 666f);
 			if (!flag && DrawPage(view, presets))
 			{
@@ -2481,6 +2503,290 @@ internal sealed class Menu
 		}
 	}
 
+	// ---- вкладка «Удобства»: слева разделы, справа их настройки. Новый раздел: строка в QoLSection и метод ----
+
+	private const float QoLStep = 78f;
+
+	private const int QoLSections = 7;
+
+	private int qolSection;
+
+	private int qolRows = 8;
+
+	private Vector2 scrollQoL;
+
+	private Rect qolView;
+
+	private float qolY;
+
+	private BepInEx.Configuration.ConfigEntry<BepInEx.Configuration.KeyboardShortcut> catching;
+
+	/// Окно ждёт клавишу: остальные клавиши мода в это время молчат.
+	internal bool CatchingKey => Open && showQoL && catching != null;
+
+	private void DrawQoL()
+	{
+		CatchKey();
+		Panel(28f, 330f, L.T("Разделы", "Sections"));
+		for (int i = 0; i < QoLSections; i++)
+		{
+			Rect box = R(44f, 200f + (float)i * 56f, 298f, 46f);
+			if (i == qolSection)
+			{
+				Gamepad.Core.Prefer(box);
+			}
+			if (Gamepad.Button(box, Theme.Caps(QoLSection(i)), (i == qolSection) ? Theme.Picked : Theme.Ghost) && i != qolSection)
+			{
+				qolSection = i;
+				scrollQoL = Vector2.zero;
+				catching = null;
+				status = "";
+			}
+		}
+		Panel(382f, 1290f, QoLSection(qolSection));
+		qolView = R(404f, 192f, 1252f, 672f);
+		qolY = 4f;
+		BeginList(qolView, ref scrollQoL, Theme.Px((float)qolRows * QoLStep));
+		switch (qolSection)
+		{
+		case 0:
+			QoLMenus();
+			break;
+		case 1:
+			QoLFights();
+			break;
+		case 2:
+			QoLScreen();
+			break;
+		case 3:
+			QoLTraining();
+			break;
+		case 4:
+			QoLKeys();
+			break;
+		case 5:
+			QoLPlaces();
+			break;
+		case 6:
+			QoLPicture();
+			break;
+		}
+		Gamepad.EndScroll();
+		qolRows = Mathf.Max(1, Mathf.RoundToInt((qolY - 4f) / QoLStep));
+	}
+
+	private static string QoLSection(int i)
+	{
+		return i switch
+		{
+			0 => L.T("Меню и текст", "Menus and text"), 
+			1 => L.T("Бои и статуи", "Fights and statues"), 
+			2 => L.T("На экране", "On screen"), 
+			3 => L.T("Тренировка", "Practice"), 
+			4 => L.T("Клавиши", "Keys"), 
+			5 => L.T("Быстрый переход", "Quick travel"), 
+			_ => L.T("Картинка и звук", "Picture and sound"), 
+		};
+	}
+
+	private void QoLMenus()
+	{
+		QoLSwitch(QoL.FastMenus, L.T("Мгновенные меню", "Instant menus"), L.T("Пауза, настройки и сохранения открываются без анимаций.", "Pause, settings and save slots open with no animations."));
+		QoLSwitch(QoL.FastText, L.T("Текст сразу", "Instant text"), L.T("В разговорах страница текста появляется целиком.", "A dialogue page appears at once."));
+		QoLSwitch(QoL.FastLoads, L.T("Быстрые загрузки", "Faster loads"), L.T("Меньше чёрного экрана при входе в комнату. На бои не влияет.", "Less black screen when entering a room. Fights are not affected."));
+		QoLSwitch(QoL.FastDeath, L.T("Быстрая смерть", "Fast death"), L.T("В обычной игре сразу к скамейке. В боях годхома смерть и так короткая.", "Straight to the bench in the ordinary game. Boss hall deaths are short already."));
+		CutsceneSkip cut = QoL.Cutscenes.Value;
+		if (QoLRow(L.T("Ролики", "Cutscenes"), L.T("Те, что игра пропускать не даёт, остаются.", "The ones the game does not let you skip stay."), cut == CutsceneSkip.Auto ? L.T("пропускать", "skip") : ((cut == CutsceneSkip.OnePress) ? L.T("одно нажатие", "one press") : L.T("как в игре", "vanilla")), cut != CutsceneSkip.Game))
+		{
+			QoL.Cutscenes.Value = (CutsceneSkip)(((int)cut + 1) % 3);
+		}
+	}
+
+	private void QoLFights()
+	{
+		QoLSwitch(QoL.FastIntros, L.T("Вступления боссов быстрее", "Faster boss intros"), L.T("Вчетверо быстрее, пока Хорнет сама не может двигаться.", "Four times faster while Hornet cannot move anyway."));
+		QoLSwitch(QoL.FastStatues, L.T("Статуи без анимации", "No statue animations"), L.T("Symphony: рычаг меняет статую сразу. GoP: бой без лишней секунды ожидания.", "Symphony: a lever swaps the statue at once. GoP: no extra second before a fight."));
+		QoLSwitch(QoL.StatueSettings, L.T("Настройки босса у статуи", "Boss settings at statues"), L.T("Вкладка «Боссы» действует и в бою от статуи. Отметка за такой бой не ставится.", "The Bosses tab also works in statue fights. Such a fight gives no mark."));
+		StatueAgain again = QoL.StatueRetry.Value;
+		if (QoLRow(L.T("Бой у статуи заново", "Statue fight again"), L.T("После смерти (или и после победы) бой сразу начинается снова.", "After death (or a win too) the fight starts over at once."), again == StatueAgain.DeathAndWin ? L.T("и после победы", "win too") : ((again == StatueAgain.Death) ? L.T("после смерти", "after death") : L.T("выключено", "off")), again != StatueAgain.Off))
+		{
+			QoL.StatueRetry.Value = (StatueAgain)(((int)again + 1) % 3);
+		}
+		QoLSwitch(QoL.PantheonAgain, L.T("Симфония заново после смерти", "Symphony again after death"), L.T("Symphony of Pharloom: сразу первый бой, без возврата в Атриум.", "Symphony of Pharloom: the first fight at once, no trip to the Atrium."));
+		QoLSwitch(QoL.SkipRest, L.T("Симфония без отдыха", "Symphony with no rests"), L.T("Вместо комнаты отдыха лечит сразу и ведёт в следующий бой. Сегменты не меняет.", "Heals at once instead of a rest room and goes on. Segments are not changed."));
+	}
+
+	private void QoLPicture()
+	{
+		QoLSwitch(Picture.NoFog, L.T("Без тумана", "No fog"), Picture.FogInfo(L.T("Убирает дымку в комнатах. Туман от атак и ловушек остаётся.", "Hides haze in rooms. Fog of attacks and traps stays.")));
+		QoLSwitch(Picture.NoBlur, L.T("Без размытия", "No blur"), Picture.BlurInfo(L.T("Дальние горы и стены за ареной чёткие.", "Far walls behind the arena are sharp.")));
+		QoLSwitch(Picture.NoBloom, L.T("Без свечения", "No bloom"), L.T("Вспышки и светлые места без ореола.", "Bright spots do not glow around."));
+		QoLSwitch(Picture.NoDust, L.T("Без пылинок", "No drifting dust"), L.T("Пыль и пепел по всей комнате. Частицы боссов и ловушек остаются.", "Dust and ash across the room. Boss and trap particles stay."));
+		QoLSwitch(Picture.QuietRoars, L.T("Рёв боссов без звука", "Silent boss roars"), L.T("Босс ревёт молча. Остальные его звуки на месте.", "The boss roars silently. Its other sounds stay."));
+		GameManager gm = GameManager.SilentInstance;
+		string info = !Picture.Any ? L.T("Сначала включи что-нибудь из первых четырёх.", "First turn on one of the first four.")
+			: ((gm != null && gm.isPaused) ? L.T("Пауза затемняет экран, поэтому лучше открыть окно без неё.", "Pause darkens the screen, so open the window without it.")
+			: L.T("Окно спрячется на 8 секунд: картинка игры и твоя по очереди.", "The window hides for 8 seconds: the game picture and yours in turn."));
+		if (QoLRow(L.T("Посмотреть разницу", "See the difference"), info, L.T("показать", "show"), on: false))
+		{
+			Picture.Compare();
+		}
+	}
+
+	// Вместо окна одна строка снизу: какую картинку видно сейчас
+	private static void DrawCompare()
+	{
+		string text = Picture.Plain ? L.T("Как в игре", "As in the game") : L.T("С твоими настройками", "With your settings");
+		float w = Theme.Px(420f), h = Theme.Px(48f);
+		Rect box = new Rect(Mathf.Round((Screen.width - w) / 2f), Screen.height - h - Theme.Px(60f), w, h);
+		GUI.Box(box, GUIContent.none, Theme.Pill);
+		GUI.Label(box, text, Theme.Toast);
+		if (Event.current.type == EventType.MouseDown)
+		{
+			Picture.StopCompare();
+			Event.current.Use();
+		}
+	}
+
+	private void QoLScreen()
+	{
+		QoLSwitch(QoL.NoShake, L.T("Без тряски экрана", "No camera shake"), L.T("Камера не дрожит от ударов и рёва.", "Hits and roars do not shake the camera."));
+		QoLSwitch(QoL.BossHpLine, L.T("Хп босса после смерти", "Boss health after death"), BossHp.HpDistHere ? L.T("Стоит HP Dist, поэтому строка Encore скрыта.", "HP Dist is installed, so the Encore line is hidden.") : L.T("Сколько осталось у босса и твой лучший результат.", "How much the boss had left and your best result."));
+		QoLSwitch(QoL.TimerLine, L.T("Таймер боя", "Fight timer"), L.T("Время боя и забега, рядом лучшая победа над этим боссом.", "Fight and run time next to your best win over this boss."));
+		GhostKind ghost = Ghost.Kind.Value;
+		if (QoLRow(L.T("Тень прошлой попытки", "Ghost of a past attempt"), L.T("Мод записывает твой бой. В следующем бою с этим боссом голубая Хорнет повторяет его.", "Your fight is recorded. In the next fight with this boss a blue Hornet replays it."), ghost == GhostKind.Best ? L.T("лучшая", "best") : ((ghost == GhostKind.Last) ? L.T("последняя", "last") : L.T("выключено", "off")), ghost != GhostKind.Off))
+		{
+			Ghost.Kind.Value = (GhostKind)(((int)ghost + 1) % 3);
+		}
+		QoLSwitch(Ghost.Rooms, L.T("Тень в комнатах", "Ghost in rooms"), L.T("Тень идёт и по обычным комнатам, от входа до выхода. Нужна включённая тень.", "The ghost also runs through ordinary rooms, door to door. Needs the ghost on."));
+		QoLSwitch(QoL.GeneralStats, L.T("Общая статистика", "General statistics"), L.T("Считать все бои: сегменты, симфонии и статуи. Смотреть на вкладке «Статистика».", "Count every fight: segments, symphonies, statues. See the Statistics tab."));
+		QoLSwitch(Practice.InvulnerableMark, L.T("Плашка «Неуязвима»", "“Invulnerable” mark"), L.T("Видна, пока враг не может ударить Хорнет: и после удара, и во время навыков.", "Shown while enemies cannot hit Hornet: after a hit and during skills too."));
+	}
+
+	private void QoLTraining()
+	{
+		int freeze = Practice.FreezeMode;
+		if (QoLRow(L.T("Стоп-кадр с хитбоксами", "Freeze with hitboxes"), L.T("Удар по Хорнет останавливает игру и показывает, что задело.", "A hit stops the game and shows what touched Hornet."), freeze == 1 ? L.T("каждый удар", "every hit") : ((freeze == 2) ? L.T("только смерть", "death only") : L.T("выключено", "off")), freeze != 0))
+		{
+			Practice.FreezeMode = (freeze + 1) % 3;
+		}
+		float sec = Practice.FreezeSeconds.Value;
+		if (QoLRow(L.T("Сколько держать стоп-кадр", "How long the freeze lasts"), L.T("Клавиша ниже отпускает его раньше.", "The key below ends it early."), sec.ToString("0.#") + L.T(" с", " s"), on: false))
+		{
+			Practice.FreezeSeconds.Value = (sec < 2f) ? 2f : ((sec < 3f) ? 3f : ((sec < 5f) ? 5f : ((sec < 10f) ? 10f : ((sec < 30f) ? 30f : 1f))));
+		}
+		int blue = QoL.BlueMasks.Value;
+		if (QoLRow(L.T("Синие маски в начале боя", "Blue masks at fight start"), L.T("В сегменте и у статуи. Бой станет тренировкой, без отметки.", "In segments and at statues. The fight is practice, no mark."), (blue == 0) ? L.T("выключено", "off") : blue.ToString(), blue != 0))
+		{
+			QoL.BlueMasks.Value = QoL.MaskSteps[(Array.IndexOf(QoL.MaskSteps, blue) + 1) % QoL.MaskSteps.Length];
+		}
+	}
+
+	private void QoLPlaces()
+	{
+		string go = L.T("перейти", "go");
+		string where = Places.Ready ? L.T("Работает в Атриуме и в Зале, вне боя.", "Works in the Atrium and the Hall, outside fights.") : L.T("Нужна Symphony of Pharloom.", "Needs Symphony of Pharloom.");
+		if (QoLRow(L.T("Зал", "The Hall"), where, go, false))
+		{
+			Travel(Places.Go(Places.HallPlace));
+		}
+		for (int i = 1; i <= Places.Doors; i++)
+		{
+			if (QoLRow(L.T("Симфония ", "Symphony ") + i, L.T("Атриум, у этой двери.", "The Atrium, at this door."), go, false))
+			{
+				Travel(Places.Go(Places.Door(i)));
+			}
+		}
+	}
+
+	private void Travel(string why)
+	{
+		if (why != null)
+		{
+			status = why;
+			return;
+		}
+		Close("быстрый переход");
+	}
+
+	private void QoLKeys()
+	{
+		QoLKey(Places.SwapKey, L.T("Зал / Атриум", "Hall / Atrium"), L.T("Туда и обратно. Есть своя точка: встанешь на неё. Нет: у скамейки или двери.", "There and back: to your saved point, or to the bench or the door if there is none."));
+		QoLKey(Practice.ReleaseKey, L.T("Отпустить стоп-кадр", "End the freeze"), L.T("Игра продолжается сразу.", "The game goes on at once."));
+		QoLKey(Practice.SaveKey, L.T("Запомнить место", "Save the spot"), L.T("У каждой комнаты своя точка: в Зале одна, в Атриуме другая.", "Every room has its own point: one in the Hall, another in the Atrium."));
+		QoLKey(Practice.LoadKey, L.T("Вернуться на место", "Return to the spot"), L.T("Хорнет сразу там. Бой в сегменте станет тренировкой.", "Hornet is there at once. A segment fight becomes practice."));
+		QoLKey(Practice.RestartKey, L.T("Начать заново", "Start over"), L.T("Сегмент с первого босса или бой у статуи.", "The segment from its first boss, or a statue fight."));
+	}
+
+	private void QoLSwitch(BepInEx.Configuration.ConfigEntry<bool> entry, string name, string info)
+	{
+		if (QoLRow(name, info, entry.Value ? L.T("включено", "on") : L.T("выключено", "off"), entry.Value))
+		{
+			entry.Value = !entry.Value;
+		}
+	}
+
+	private readonly Dictionary<object, string> keyTaken = new Dictionary<object, string>();
+
+	private void QoLKey(BepInEx.Configuration.ConfigEntry<BepInEx.Configuration.KeyboardShortcut> entry, string name, string info)
+	{
+		bool wait = catching == entry;
+		string key = wait ? L.T("нажми…", "press…") : ((entry.Value.MainKey == KeyCode.None) ? L.T("нет клавиши", "no key") : Plugin.KeyName(entry.Value));
+		if (Event.current.type == EventType.Layout)
+		{
+			keyTaken[entry] = KeyGuard.Taken(entry.Value.MainKey, entry);
+		}
+		string taken;
+		if (!wait && keyTaken.TryGetValue(entry, out taken) && taken != null)
+		{
+			info = L.T("Эта клавиша уже занята (", "This key is already used (") + taken + L.T("). Лучше выбрать другую.", "). Better pick another one.");
+		}
+		if (QoLRow(name, info, key, wait))
+		{
+			catching = wait ? null : entry;
+			status = wait ? "" : L.T("Нажми клавишу на клавиатуре. Backspace убирает клавишу, Esc отменяет.", "Press a key on the keyboard. Backspace clears it, Esc cancels.");
+		}
+	}
+
+	private bool QoLRow(string name, string info, string value, bool on)
+	{
+		float y = qolY;
+		qolY += QoLStep;
+		GUI.Label(Row(292f, y, 920f, 32f), name, Theme.EntryText);
+		GUI.Label(Row(292f, y + 32f, 920f, 40f), info, Theme.InfoText);
+		Rect box = Row(0f, y + 8f, 270f, 42f);
+		return Gamepad.Button(box, Theme.Caps(value), on ? Theme.Picked : Theme.Ghost);
+	}
+
+	// внутри прокрутки отсчёт идёт от её угла
+	private static Rect Row(float x, float y, float w, float h)
+	{
+		return new Rect(Theme.Px(x), Theme.Px(y), Theme.Px(w), Theme.Px(h));
+	}
+
+	private void CatchKey()
+	{
+		Event now = Event.current;
+		if (catching == null || now.type != EventType.KeyDown || now.keyCode == KeyCode.None)
+		{
+			return;
+		}
+		KeyCode key = now.keyCode;
+		now.Use();
+		if (key != KeyCode.Escape)
+		{
+			string taken = (key == KeyCode.Backspace) ? null : KeyGuard.Taken(key, catching);
+			if (taken != null)
+			{
+				status = Plugin.KeyName(new BepInEx.Configuration.KeyboardShortcut(key)) + L.T(" уже занята (", " is already used (") + taken + L.T("). Нажми другую клавишу или Esc.", "). Press another key or Esc.");
+				return;
+			}
+			catching.Value = ((key == KeyCode.Backspace) ? BepInEx.Configuration.KeyboardShortcut.Empty : new BepInEx.Configuration.KeyboardShortcut(key));
+		}
+		catching = null;
+		status = "";
+	}
+
 	private void DrawTemplateInfo(bool can, string reason, List<string> active, List<string> broken)
 	{
 		GUI.Label(R(1246f, 200f, 408f, 120f), (active.Count > 0) ? string.Join(" + ", active.ToArray()) : L.T("Ничего. Нажми на челлендж слева, их можно складывать.", "Nothing. Press a challenge on the left, they can be combined."), Theme.PaneText);
@@ -2847,6 +3153,12 @@ internal sealed class Menu
 		Gamepad.BeginDraw();
 		try
 		{
+			if (Picture.Comparing)
+			{
+				DrawCompare();
+				Gamepad.EndDraw();
+				return;
+			}
 			fade = Mathf.Clamp01((Time.unscaledTime - openedAt) / 0.12f);
 			Tint(1f);
 			originX = Mathf.Round((float)(Screen.width - Theme.Px(1700f)) / 2f);
@@ -2855,7 +3167,11 @@ internal sealed class Menu
 			DrawTabs();
 			DrawSpeed();
 			DrawPadButton();
-			if (showTemplates)
+			if (showQoL)
+			{
+				DrawQoL();
+			}
+			else if (showTemplates)
 			{
 				DrawTemplates();
 			}
@@ -3064,6 +3380,7 @@ internal sealed class Menu
 			float num6 = num2 + (float)i * 208f;
 			string text = i switch
 			{
+				5 => L.T("Удобства", "Quality of life"), 
 				4 => L.T("Пресеты", "Presets"), 
 				3 => L.T("Привязки", "Bindings"), 
 				2 => L.T("Боссы", "Bosses"), 
@@ -3568,9 +3885,172 @@ internal sealed class Menu
 		}
 	}
 
+	// ---- общая статистика (FightStats.cs) ----
+
+	private bool statsAll = true;
+
+	private bool statsPractice;
+
+	private int allOthers;
+
+	private int allRevision = -1;
+
+	private bool allPractice;
+
+	private bool allRu;
+
+	private List<BossTotal> allRows = new List<BossTotal>();
+
+	private string[] allText = new string[0];
+
+	private Vector2 scrollAll;
+
+	private BossTotal allPick;
+
+	private void DrawStatsKind()
+	{
+		if (Gamepad.Button(R(464f, 190f, 260f, 38f), Theme.Caps(L.T("Все бои", "All fights")), statsAll ? Theme.Picked : Theme.Ghost))
+		{
+			statsAll = true;
+		}
+		if (Gamepad.Button(R(734f, 190f, 260f, 38f), Theme.Caps(L.T("Этот сегмент", "This segment")), statsAll ? Theme.Ghost : Theme.Picked))
+		{
+			statsAll = false;
+		}
+	}
+
+	private void DrawAllStats()
+	{
+		Panel(448f, 1224f, L.T("Общая статистика", "General statistics"));
+		DrawStatsKind();
+		if (Gamepad.Button(R(1346f, 190f, 310f, 38f), Theme.Caps(statsPractice ? L.T("Бои: тренировка", "Fights: practice") : L.T("Бои: честные", "Fights: honest")), statsPractice ? Theme.Picked : Theme.Ghost))
+		{
+			statsPractice = !statsPractice;
+			allPick = null;
+			scrollAll = Vector2.zero;
+		}
+		if (allRevision != FightStats.Revision || allPractice != statsPractice || allRu != L.IsRu)
+		{
+			allRevision = FightStats.Revision;
+			allPractice = statsPractice;
+			allRu = L.IsRu;
+			allRows = FightStats.Rows(statsPractice);
+			allOthers = 0;
+			foreach (BossTotal t in FightStats.Rows(!statsPractice))
+			{
+				allOthers += t.Fights;
+			}
+			allText = (allPick != null) ? FightStats.Detail(allPick) : FightStats.Summary(allRows);
+		}
+		for (int i = 0; i < allText.Length; i++)
+		{
+			GUI.Label(R(464f, 240f + (float)i * 32f, 1192f, 32f), allText[i], (i == 0) ? Theme.EntryText : Theme.InfoText);
+		}
+		float barY = 820f;
+		bool armed = Time.unscaledTime < allArmedUntil;
+		if (Gamepad.Button(R(464f, barY, 340f, 38f), Theme.Caps(armed ? L.T("Точно стереть всё?", "Erase everything?") : L.T("Сбросить общую", "Reset general")), armed ? Theme.Danger : Theme.Ghost))
+		{
+			if (armed)
+			{
+				FightStats.Clear();
+				allPick = null;
+				status = L.T("Общая статистика стёрта.", "General statistics erased.");
+			}
+			allArmedUntil = armed ? 0f : (Time.unscaledTime + 3f);
+		}
+		GUI.Label(R(820f, barY, 836f, 38f), L.T("Нажми на босса, чтобы увидеть, чем он бьёт чаще всего.", "Press a boss to see what hits you most."), Theme.SmallRight);
+		Rect rect = R(458f, 372f, 1204f, barY - 12f - 372f);
+		if (allRows.Count == 0)
+		{
+			int others = allOthers;
+			if (others == 0)
+			{
+				GUI.Label(rect, L.T("Пока пусто. Бой появится здесь после победы или смерти.", "Nothing yet. A fight appears here after a win or a death."), Theme.SmallCenter);
+				return;
+			}
+			GUI.Label(R(464f, 500f, 1192f, 32f), statsPractice ? L.T("Тренировочных боёв ещё нет.", "No practice fights yet.") : L.T("Честных боёв ещё нет. Бои с синими масками, настройками босса или другой скоростью лежат в тренировке.", "No honest fights yet. Fights with blue masks, boss settings or another speed are under practice."), Theme.SmallCenter);
+			if (Gamepad.Button(R(860f, 548f, 400f, 42f), Theme.Caps((statsPractice ? L.T("Показать честные: ", "Show honest: ") : L.T("Показать тренировку: ", "Show practice: ")) + others), Theme.Picked))
+			{
+				statsPractice = !statsPractice;
+				allPick = null;
+				scrollAll = Vector2.zero;
+			}
+			return;
+		}
+		float rowH = Theme.Px(40f);
+		float width = BeginList(rect, ref scrollAll, (float)allRows.Count * rowH);
+		float right = width - (float)Theme.Px(10f);
+		float col = Theme.Px(116f);
+		int from = Mathf.Max(0, Mathf.FloorToInt(scrollAll.y / rowH));
+		int to = Mathf.Min(allRows.Count - 1, Mathf.CeilToInt((scrollAll.y + rect.height) / rowH));
+		for (int i = from; i <= to; i++)
+		{
+			BossTotal t = allRows[i];
+			float y = (float)i * rowH;
+			if (i % 2 == 1)
+			{
+				GUI.DrawTexture(new Rect(0f, y, width, rowH), Theme.Zebra);
+			}
+			float pad = Theme.Px(3f);
+			if (Gamepad.Button(new Rect(0f, y + pad, width, rowH - 2f * pad), GUIContent.none, (allPick == t) ? Theme.Picked : Theme.Tab))
+			{
+				allPick = ((allPick == t) ? null : t);
+				allRevision = -1;
+			}
+			float chipW = Theme.Px(128f);
+			float chipH = Theme.Px(28f);
+			float chipX = right - col * 6f - (float)Theme.Px(10f) - chipW;
+			GUI.Label(new Rect(Theme.Px(10f), y, chipX - (float)Theme.Px(20f), rowH), Runner.Display(t.Boss), Theme.EntryText);
+			GUI.Label(new Rect(chipX, y + Mathf.Round((rowH - chipH) / 2f), chipW, chipH), Theme.Caps(t.Difficulty), Theme.Chip(t.Difficulty));
+			for (int j = 0; j < 6; j++)
+			{
+				GUI.Label(new Rect(right - col * (float)(6 - j), y, col - (float)Theme.Px(8f), rowH), AllCell(t, j), Theme.Number);
+			}
+		}
+		Gamepad.EndScroll();
+		for (int k = 0; k < 6; k++)
+		{
+			GUI.Label(new Rect(rect.x + right - col * (float)(6 - k), originY + (float)Theme.Px(342f), col - (float)Theme.Px(8f), Theme.Px(28f)), AllTitle(k), Theme.SmallRight);
+		}
+	}
+
+	private float allArmedUntil;
+
+	private static string AllTitle(int column)
+	{
+		return column switch
+		{
+			0 => L.T("Бои", "Fights"), 
+			1 => L.T("Победы", "Wins"), 
+			2 => L.T("Смерти", "Deaths"), 
+			3 => L.T("Ударов/бой", "Hits/fight"), 
+			4 => L.T("Лучшее", "Best time"), 
+			_ => L.T("Мин. ударов", "Fewest hits"), 
+		};
+	}
+
+	internal static string AllCell(BossTotal t, int column)
+	{
+		return column switch
+		{
+			0 => t.Fights.ToString(), 
+			1 => t.Wins.ToString(), 
+			2 => t.Deaths.ToString(), 
+			3 => ((float)t.Hits / (float)Mathf.Max(1, t.Fights)).ToString("0.0"), 
+			4 => (t.BestWin < 0f) ? "-" : FightStats.Clock(t.BestWin), 
+			_ => (t.FewestHits < 0) ? "-" : t.FewestHits.ToString(), 
+		};
+	}
+
 	private void DrawStats(Preset preset)
 	{
+		if (statsAll)
+		{
+			DrawAllStats();
+			return;
+		}
 		Panel(448f, 1224f, L.T("Статистика сегмента", "Segment statistics"));
+		DrawStatsKind();
 		if (preset == null)
 		{
 			return;
@@ -3579,10 +4059,10 @@ internal sealed class Menu
 		float num = 464f;
 		float num2 = 1192f;
 		GUI.Label(R(num, 150f, num2, 28f), preset.Name, Theme.SmallRight);
-		GUI.Label(R(num, 192f, num2, 36f), statsTotals, Theme.EntryText);
+		GUI.Label(R(num, 236f, num2, 36f), statsTotals, Theme.EntryText);
 		float num3 = 820f;
 		DrawStatsBar(num, num3, num2);
-		float num4 = 232f;
+		float num4 = 276f;
 		float num5 = num4 + 28f;
 		Rect rect = R(458f, num5, 1204f, num3 - 12f - num5);
 		if (preset.Hidden)

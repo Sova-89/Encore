@@ -55,7 +55,7 @@ internal static class PhaseEnd
 			return;
 		}
 		float unscaledTime = Time.unscaledTime;
-		if (!Runner.Active)
+		if (!Runner.InFight)
 		{
 			Disarm();
 		}

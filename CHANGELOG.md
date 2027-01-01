@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.14.2
+
+Everything since 1.7.0.
+
+**New**
+
+- **Quality of life tab.** Instant pause, settings and save menus, dialogue shown at once, faster loads, cutscene skipping, faster death in the ordinary game, faster boss intros, no statue animations, no camera shake.
+- **Picture and sound**: no fog, blur, bloom or drifting dust, silent boss roars. Attack effects and boss particles always stay. "See the difference" shows the game picture and yours in turn.
+- **Start over right after death**: a statue fight (after a win too, if you like) or a whole symphony. A symphony can also run without rest rooms: Hornet is healed at once.
+- **Boss settings at statues**: what you set on the Bosses tab also works in statue fights. Such a fight gives no mark.
+- **Statistics of all fights**: segments, symphonies and statues. Wins, deaths, best time, fewest hits, what hits you most, the boss that kills you most often. Practice is kept apart.
+- **Ghost**: a transparent Hornet replays your best or your last fight against the boss.
+- **Freeze on a hit** now marks the attack that hit Hornet in yellow and names it. It can also work only on the killing hit.
+- **On screen**: fight timer, boss health after death with your best result, a mark while Hornet is invulnerable, during skills too.
+- **Quick travel** in Symphony of Pharloom: to the Hall, to each symphony door, to the statue of a boss, and a key for Hall / Atrium.
+- **A teleport point for every room**, and blue masks at the start of a fight.
+- The keys for practice are set in the window, which does not accept a key that is already taken.
+
+Only instant menus, boss settings at statues, boss health after death and the statistics are on at first. Everything else is off until you turn it on.
+
+**Fixed**
+
+- The teleport point could drop Hornet into another room.
+
+Starting over after death, boss settings at statues and quick travel in Symphony of Pharloom need its version 1.0.8 or newer.
+
 ## 1.7.0
 
 Everything since 1.0.3.

@@ -107,7 +107,7 @@ internal static class PhaseKick
 			return;
 		}
 		float unscaledTime = Time.unscaledTime;
-		if (unscaledTime > until || !Runner.Active)
+		if (unscaledTime > until || !Runner.InFight)
 		{
 			Disarm();
 			return;

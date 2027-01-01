@@ -14,6 +14,7 @@ internal static class Patches
 			if (info != null)
 			{
 				Runner.OnBeginTransition(info.SceneName);
+				Ghost.OnExit(info.SceneName, info.EntryGateName);
 			}
 		}
 		catch (Exception ex)

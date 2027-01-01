@@ -11,14 +11,14 @@ using UnityEngine.SceneManagement;
 
 namespace Encore;
 
-[BepInPlugin("sova.encore", "Encore", "1.7.0")]
+[BepInPlugin("sova.encore", "Encore", "1.14.2")]
 [BepInDependency(Hall.GopId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(Hall.SymphonyId, BepInDependency.DependencyFlags.SoftDependency)]
 public sealed class Plugin : BaseUnityPlugin
 {
 	public const string Guid = "sova.encore";
 
-	public const string Version = "1.7.0";
+	public const string Version = "1.14.2";
 
 	internal static ManualLogSource Log;
 
@@ -77,6 +77,16 @@ public sealed class Plugin : BaseUnityPlugin
 	private static readonly TextWidth hudWidth = new TextWidth();
 
 	private static readonly TextWidth toastWidth = new TextWidth();
+
+	private static readonly TextWidth bossHpWidth = new TextWidth();
+
+	private static string bossHpNow;
+
+	private static readonly TextWidth timerWidth = new TextWidth();
+
+	private static string timerNow;
+
+
 
 	private Menu menu;
 
@@ -219,6 +229,10 @@ public sealed class Plugin : BaseUnityPlugin
 		NeedleDamage.Init(base.Config);
 		Gamepad.Init(base.Config);
 		InfiniteTools.Init(base.Config);
+		QoL.Init(base.Config);
+		Picture.Init(base.Config);
+		Ghost.Init(base.Config);
+		Places.Init(base.Config);
 		base.Config.SaveOnConfigSet = true;
 		SaveConfigIfNeeded();
 		Load.Lap("файл настроек");
@@ -250,6 +264,8 @@ public sealed class Plugin : BaseUnityPlugin
 		Harmony.CreateAndPatchAll(typeof(Patches), "sova.encore");
 		Hall.Find();
 		EscapeGuard.Init();
+		QoL.PatchGame();
+		Picture.Patch();
 		Mods.Patch(typeof(ImmortalPatches), "Immortal");
 		Mods.Patch(typeof(InfiniteToolUses), "InfiniteTools");
 		Mods.Patch(typeof(InfiniteFlasks), "InfiniteTools");
@@ -265,6 +281,7 @@ public sealed class Plugin : BaseUnityPlugin
 		};
 		SceneManager.sceneLoaded += delegate(Scene scene, LoadSceneMode mode)
 		{
+			Picture.OnSceneLoaded(scene);
 			Runner.OnSceneLoaded(scene.name);
 		};
 		SceneManager.activeSceneChanged += delegate
@@ -279,7 +296,7 @@ public sealed class Plugin : BaseUnityPlugin
 		overlay = base.gameObject.AddComponent<Overlay>();
 		overlay.Owner = this;
 		Load.Lap("окно");
-		Log.LogInfo("Encore 1.7.0: пресетов " + PresetStore.Data.Presets.Count + ", файл " + PresetStore.FilePath);
+		Log.LogInfo("Encore 1.14.2: пресетов " + PresetStore.Data.Presets.Count + ", файл " + PresetStore.FilePath);
 		Log.LogInfo(Load.StartReport());
 	}
 
@@ -383,7 +400,7 @@ public sealed class Plugin : BaseUnityPlugin
 		}
 	}
 
-	private static string KeyName(KeyboardShortcut shortcut)
+	internal static string KeyName(KeyboardShortcut shortcut)
 	{
 		string text = shortcut.ToString();
 		StringBuilder stringBuilder = new StringBuilder();
@@ -427,7 +444,7 @@ public sealed class Plugin : BaseUnityPlugin
 	{
 		Load.NextFrame();
 		long started = Load.Begin();
-		if (menuKey.Value.IsDown())
+		if (!menu.CatchingKey && menuKey.Value.IsDown())
 		{
 			menu.Toggle();
 		}
@@ -442,7 +459,7 @@ public sealed class Plugin : BaseUnityPlugin
 		{
 			Caught("Update/Pad", ex0);
 		}
-		if (startKey.Value.IsDown())
+		if (!menu.CatchingKey && startKey.Value.IsDown())
 		{
 			menu.Close("запуск пресета");
 			StartSelected();
@@ -459,10 +476,24 @@ public sealed class Plugin : BaseUnityPlugin
 		try
 		{
 			Runner.Tick();
+			QoL.Tick();
+			BossHp.Tick();
+			FightTimer.Tick(Time.unscaledDeltaTime);
+			FightStart.Tick();
 		}
 		catch (Exception ex2)
 		{
 			Caught("Update/Runner.Tick", ex2);
+		}
+		try
+		{
+			Ghost.Tick();
+			Picture.Tick();
+			Places.Tick(menu.Open);
+		}
+		catch (Exception exGhost)
+		{
+			Caught("Update/Ghost", exGhost);
 		}
 		try
 		{
@@ -510,7 +541,10 @@ public sealed class Plugin : BaseUnityPlugin
 		}
 		try
 		{
-			CheckBindKeys();
+			if (!menu.CatchingKey)
+			{
+				CheckBindKeys();
+			}
 		}
 		catch (Exception ex8)
 		{
@@ -519,7 +553,9 @@ public sealed class Plugin : BaseUnityPlugin
 		hudNow = (showHud.Value ? Runner.HudLine() : null);
 		toastNow = toastText != null && Time.unscaledTime < toastUntil;
 		practiceNow = Practice.WantsDraw;
-		bool flag = menu.Open || hudNow != null || toastNow || practiceNow;
+		bossHpNow = BossHp.Line;
+		timerNow = FightTimer.Line;
+		bool flag = menu.Open || hudNow != null || toastNow || practiceNow || bossHpNow != null || timerNow != null;
 		if (flag != overlayOn)
 		{
 			overlayOn = flag;
@@ -534,7 +570,7 @@ public sealed class Plugin : BaseUnityPlugin
 		{
 			menu.Draw();
 		}
-		else if (hudNow != null || toastNow || practiceNow)
+		else if (hudNow != null || toastNow || practiceNow || bossHpNow != null || timerNow != null)
 		{
 			Theme.Ensure();
 			float y = Theme.Px(12f);
@@ -542,9 +578,17 @@ public sealed class Plugin : BaseUnityPlugin
 			{
 				y = Plate(hudNow, Theme.Hud, hudWidth, y);
 			}
+			if (timerNow != null)
+			{
+				y = Plate(timerNow, Theme.Hud, timerWidth, y);
+			}
 			if (toastNow)
 			{
 				y = Plate(toastText, Theme.Toast, toastWidth, y);
+			}
+			if (bossHpNow != null)
+			{
+				y = Plate(bossHpNow, Theme.Toast, bossHpWidth, y);
 			}
 			if (practiceNow)
 			{

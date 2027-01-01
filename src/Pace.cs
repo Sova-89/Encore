@@ -73,7 +73,7 @@ internal static class Pace
 		{
 			return;
 		}
-		if (!Runner.Active)
+		if (!Runner.InFight)
 		{
 			Disarm();
 			return;

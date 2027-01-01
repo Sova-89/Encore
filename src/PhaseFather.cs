@@ -125,7 +125,7 @@ internal static class PhaseFather
 			return;
 		}
 		float unscaledTime = Time.unscaledTime;
-		if (!Runner.Active)
+		if (!Runner.InFight)
 		{
 			Disarm();
 		}

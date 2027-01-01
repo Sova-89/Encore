@@ -432,7 +432,7 @@ internal static class Summons
 		{
 			return;
 		}
-		if (!Runner.Active)
+		if (!Runner.InFight)
 		{
 			Disarm();
 			return;

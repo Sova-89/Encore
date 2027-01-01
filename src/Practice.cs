@@ -15,6 +15,10 @@ internal static class Practice
 
 	private static ConfigEntry<bool> freezeOnHit;
 
+	private static ConfigEntry<bool> freezeOnDeath;
+
+	private static ConfigEntry<KeyboardShortcut> releaseKey;
+
 	private static ConfigEntry<bool> invulnMark;
 
 	private static ConfigEntry<float> freezeSec;
@@ -36,25 +40,45 @@ internal static class Practice
 
 	private static float applyAfter;
 
-	private static bool hasPoint;
+	private static readonly Dictionary<string, Vector3> points = new Dictionary<string, Vector3>();   // комната и место в ней
 
-	private static string pointScene;
+	private static string arriveRoom;   // идём в эту комнату быстрым переходом и встанем там на свою точку
 
-	private static Vector3 point;
+	private static float arriveUntil;
 
 	private static bool frozen;
 
 	private static float frozenUntil;
 
-	private static readonly List<Collider2D> hitters = new List<Collider2D>();
-
-	private static readonly List<Collider2D> heroBoxes = new List<Collider2D>();
-
-	private static Material lineMat;
-
-	private static readonly List<Vector2> pts = new List<Vector2>();
-
 	internal static bool Frozen => frozen;
+
+	internal static bool WantsShapes => ready && !frozen && (freezeOnHit.Value || freezeOnDeath.Value);
+
+	/// Стоп-кадр: 0 выключен, 1 при каждом ударе, 2 только при смерти.
+	internal static int FreezeMode
+	{
+		get
+		{
+			return freezeOnHit.Value ? 1 : (freezeOnDeath.Value ? 2 : 0);
+		}
+		set
+		{
+			freezeOnHit.Value = value == 1;
+			freezeOnDeath.Value = value == 2;
+		}
+	}
+
+	internal static ConfigEntry<float> FreezeSeconds => freezeSec;
+
+	internal static ConfigEntry<bool> InvulnerableMark => invulnMark;
+
+	internal static ConfigEntry<KeyboardShortcut> RestartKey => restartKey;
+
+	internal static ConfigEntry<KeyboardShortcut> SaveKey => saveKey;
+
+	internal static ConfigEntry<KeyboardShortcut> LoadKey => loadKey;
+
+	internal static ConfigEntry<KeyboardShortcut> ReleaseKey => releaseKey;
 
 	internal static int FightDamage => fightDamage;
 
@@ -84,6 +108,8 @@ internal static class Practice
 		saveKey = cfg.Bind("Practice", "SavePointKey", KeyboardShortcut.Empty, "Запомнить место Хорнет (точка телепорта). Save Hornet's position.");
 		loadKey = cfg.Bind("Practice", "LoadPointKey", KeyboardShortcut.Empty, "Вернуть Хорнет в запомненное место (в той же комнате; в сегменте бой станет тренировкой). Teleport Hornet back to the saved position.");
 		freezeOnHit = cfg.Bind("Practice", "FreezeOnHit", defaultValue: false, "Удар по Хорнет замораживает игру и показывает хитбоксы. A hit freezes the game and shows hitboxes.");
+		freezeOnDeath = cfg.Bind("Practice", "FreezeOnDeath", defaultValue: false, "То же, но только когда удар смертельный. The same, but only for the hit that kills.");
+		releaseKey = cfg.Bind("Practice", "FreezeReleaseKey", new KeyboardShortcut(KeyCode.Return), "Отпустить стоп-кадр раньше времени. End the freeze early.");
 		freezeSec = cfg.Bind("Practice", "FreezeSeconds", 3f, new ConfigDescription("Сколько секунд держать заморозку. How long the freeze lasts.", new AcceptableValueRange<float>(0.5f, 30f)));
 		invulnMark = cfg.Bind("Practice", "InvulnerableMark", defaultValue: false, "Плашка «Неуязвима», пока Хорнет неуязвима. Show a mark while Hornet is invulnerable.");
 		ready = true;
@@ -148,7 +174,7 @@ internal static class Practice
 		{
 			return;
 		}
-		if (frozen && (Time.unscaledTime >= frozenUntil || GameManager.SilentInstance == null))
+		if (frozen && (Time.unscaledTime >= frozenUntil || (!menuOpen && releaseKey.Value.IsDown()) || GameManager.SilentInstance == null))
 		{
 			Unfreeze();
 		}
@@ -159,6 +185,10 @@ internal static class Practice
 		if (!silkDone || !gearDone)
 		{
 			ApplyFight();
+		}
+		if (arriveRoom != null)
+		{
+			Arrive();
 		}
 		if (!menuOpen)
 		{
@@ -232,11 +262,23 @@ internal static class Practice
 		HeroController silentInstance = HeroController.SilentInstance;
 		if (!(silentInstance == null))
 		{
-			point = ((Component)silentInstance).transform.position;
-			pointScene = silentInstance.gameObject.scene.name;
-			hasPoint = true;
+			string room = RoomNow();
+			if (room == null)
+			{
+				return;
+			}
+			points[room] = ((Component)silentInstance).transform.position;
+			Plugin.Log.LogInfo("Точка запомнена: " + room + " " + points[room]);
 			Plugin.Toast(L.T("Точка запомнена.", "Point saved."), 2f);
 		}
+	}
+
+	// Комнату спрашиваем у игры. Сцена самой Хорнет не годится: она переживает переходы и всегда одна и та же
+	private static string RoomNow()
+	{
+		GameManager gm = GameManager.SilentInstance;
+		string room = ((gm == null) ? null : gm.GetSceneNameString());
+		return string.IsNullOrEmpty(room) ? null : room;
 	}
 
 	private static void LoadPoint()
@@ -247,30 +289,66 @@ internal static class Practice
 		{
 			return;
 		}
-		if (!hasPoint)
+		string room = RoomNow();
+		Vector3 point;
+		if (room == null || !points.TryGetValue(room, out point))
 		{
-			Plugin.Toast(L.T("Точка не запомнена.", "No point saved."), 2f);
-		}
-		else if (!Rooms.Same(silentInstance.gameObject.scene.name, pointScene))
-		{
-			Plugin.Toast(L.T("Точка — в другой комнате.", "The point is in another room."), 2f);
+			Plugin.Toast((points.Count == 0) ? L.T("Точка не запомнена.", "No point saved.") : L.T("В этой комнате точки ещё нет.", "No point saved in this room yet."), 2f);
 		}
 		else if (!silentInstance2.IsInSceneTransition && !silentInstance.cState.dead && !silentInstance.cState.transitioning)
 		{
-			((Component)silentInstance).transform.position = point;
-			Rigidbody2D component = silentInstance.GetComponent<Rigidbody2D>();
-			if (component != null)
-			{
-				component.linearVelocity = Vector2.zero;
-			}
+			Put(silentInstance, point);
 			Runner.MarkPractice();
+			Plugin.Log.LogInfo("Телепорт к точке: " + room + " " + point);
 			Plugin.Toast(L.T("Телепорт.", "Teleported."), 1.5f);
 		}
 	}
 
+	private static void Put(HeroController hero, Vector3 point)
+	{
+		((Component)hero).transform.position = point;
+		Rigidbody2D component = hero.GetComponent<Rigidbody2D>();
+		if (component != null)
+		{
+			component.linearVelocity = Vector2.zero;
+		}
+		// камера сразу на месте, а не едет через всю комнату
+		GameCameras cams = GameCameras.SilentInstance;
+		if (cams != null && cams.cameraController != null)
+		{
+			cams.cameraController.PositionToHeroInstant(forceDirect: false);
+		}
+	}
+
+	/// Начался переход в комнату. Есть в ней своя точка: Хорнет встанет на неё, а не у входа.
+	internal static void PointAfterTravel(string room)
+	{
+		arriveRoom = ((room != null && points.ContainsKey(room)) ? room : null);
+		arriveUntil = Time.unscaledTime + 30f;
+	}
+
+	// Ждём, пока игра сама поставит Хорнет в новой комнате. Экран в этот миг ещё чёрный, рывка не видно
+	private static void Arrive()
+	{
+		if (Time.unscaledTime > arriveUntil)
+		{
+			arriveRoom = null;
+			return;
+		}
+		HeroController hero = HeroController.SilentInstance;
+		GameManager gm = GameManager.SilentInstance;
+		if (hero == null || gm == null || gm.IsInSceneTransition || gm.GameState != GlobalEnums.GameState.PLAYING || hero.cState.transitioning || RoomNow() != arriveRoom)
+		{
+			return;
+		}
+		Put(hero, points[arriveRoom]);
+		Plugin.Log.LogInfo("Быстрый переход: на свою точку " + arriveRoom + " " + points[arriveRoom]);
+		arriveRoom = null;
+	}
+
 	internal static void OnHit()
 	{
-		if (!ready || !freezeOnHit.Value || frozen)
+		if (!ready || frozen || !(freezeOnHit.Value || (freezeOnDeath.Value && PlayerData.instance != null && PlayerData.instance.health <= 0)))
 		{
 			return;
 		}
@@ -286,35 +364,13 @@ internal static class Practice
 
 	private static void Freeze()
 	{
-		hitters.Clear();
-		heroBoxes.Clear();
-		DamageHero[] array = UnityEngine.Object.FindObjectsByType<DamageHero>(FindObjectsSortMode.None);
-		foreach (DamageHero damageHero in array)
+		try
 		{
-			if (damageHero == null || !damageHero.isActiveAndEnabled)
-			{
-				continue;
-			}
-			Collider2D[] components = damageHero.GetComponents<Collider2D>();
-			foreach (Collider2D collider2D in components)
-			{
-				if (collider2D != null && collider2D.enabled)
-				{
-					hitters.Add(collider2D);
-				}
-			}
+			HitShapes.Take(HurtLog.Source, HeroController.SilentInstance);
 		}
-		HeroController silentInstance = HeroController.SilentInstance;
-		if (silentInstance != null)
+		catch (Exception ex)
 		{
-			Collider2D[] components = silentInstance.GetComponents<Collider2D>();
-			foreach (Collider2D collider2D2 in components)
-			{
-				if (collider2D2 != null && collider2D2.enabled)
-				{
-					heroBoxes.Add(collider2D2);
-				}
-			}
+			Plugin.Caught("Practice/Shapes", ex);
 		}
 		frozen = true;
 		frozenUntil = Time.unscaledTime + freezeSec.Value;
@@ -324,8 +380,7 @@ internal static class Practice
 	private static void Unfreeze()
 	{
 		frozen = false;
-		hitters.Clear();
-		heroBoxes.Clear();
+		HitShapes.Clear();
 		try
 		{
 			TimeManager.TimeScale = TimeManager.TimeScale;
@@ -337,161 +392,91 @@ internal static class Practice
 		}
 	}
 
+	// Те же проверки, по которым игра решает, пройдёт ли удар врага (HeroController.TakeDamage)
 	private static bool Invulnerable()
 	{
-		HeroController silentInstance = HeroController.SilentInstance;
-		if (silentInstance == null)
+		return Shield() != null;
+	}
+
+	/// Что написать на плашке. null: Хорнет можно ударить.
+	private static string Shield()
+	{
+		HeroController hero = HeroController.SilentInstance;
+		if (hero == null || PlayerData.instance == null)
 		{
-			return false;
+			return null;
 		}
 		try
 		{
-			return silentInstance.cState.invulnerable || (PlayerData.instance != null && PlayerData.instance.isInvincible);
+			HeroControllerStates now = hero.cState;
+			// вход в комнату и смерть: бить некого, плашка ни к чему
+			if (now.dead || now.hazardDeath || now.transitioning || hero.transitionState != GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION)
+			{
+				return null;
+			}
+			if (!hero.CanTakeDamage() || NoBox(hero)                                      // после удара, навыки, «Неуязвимость» игры
+				|| hero.damageMode == GlobalEnums.DamageMode.HAZARD_ONLY || now.shadowDashing // враги не задевают, шипы задевают
+				|| now.parrying || now.parryAttack                                        // парирование
+				|| now.downspikeInvulnerabilitySteps > 0)                                 // отскок от удара вниз
+			{
+				return L.T("Неуязвима", "Invulnerable");
+			}
+			if (now.evading)
+			{
+				return L.T("Неуязвима к атакам", "Immune to attacks");   // само тело врага ударит
+			}
+			return now.whipLashing ? L.T("Неуязвима к телу врага", "Immune to enemy bodies") : null;
 		}
-		catch (Exception)
+		catch (Exception ex)
 		{
-			return false;
+			Plugin.Caught("Practice/Shield", ex);
+			return null;
 		}
+	}
+
+	private static HeroBox boxOwner;
+
+	private static Collider2D heroBox;
+
+	// Некоторые навыки просто выключают рамку Хорнет: удару не во что попасть
+	private static bool NoBox(HeroController hero)
+	{
+		if (HeroBox.Inactive)
+		{
+			return true;
+		}
+		if (boxOwner != hero.heroBox)
+		{
+			boxOwner = hero.heroBox;
+			heroBox = ((boxOwner == null) ? null : boxOwner.GetComponent<Collider2D>());
+		}
+		return heroBox != null && !heroBox.isActiveAndEnabled;
 	}
 
 	internal static float Draw(float y)
 	{
 		if (frozen && Event.current.type == EventType.Repaint)
 		{
-			DrawBoxes();
+			HitShapes.Draw();
 		}
 		string text = null;
 		if (frozen)
 		{
-			text = L.T("Заморозка: хитбоксы", "Frozen: hitboxes");
+			text = HitShapes.BlowFound ? L.T("Жёлтым то, что ударило: ", "In yellow, what hit: ") + HurtLog.By : L.T("Заморозка: хитбоксы", "Frozen: hitboxes");
 		}
-		else if (invulnMark.Value && Invulnerable())
+		else if (invulnMark.Value)
 		{
-			text = L.T("Неуязвима", "Invulnerable");
+			text = Shield();
 		}
 		if (text == null)
 		{
 			return y;
 		}
-		float width = Theme.Px(260f);
+		float width = Mathf.Max(Theme.Px(260f), Theme.Toast.CalcSize(new GUIContent(text)).x + (float)Theme.Px(32f));
 		float num = Theme.Px(36f);
-		Rect position = new Rect(Theme.Px(20f), y, width, num);
+		Rect position = new Rect(Mathf.Round(((float)Screen.width - width) / 2f), y, width, num); // слева вверху маски
 		GUI.Box(position, GUIContent.none, Theme.Pill);
 		GUI.Label(position, text, Theme.Toast);
 		return y + num + (float)Theme.Px(8f);
-	}
-
-	private static void DrawBoxes()
-	{
-		Camera main = Camera.main;
-		if (main == null)
-		{
-			return;
-		}
-		if (lineMat == null)
-		{
-			Shader shader = Shader.Find("Hidden/Internal-Colored");
-			if (shader == null)
-			{
-				return;
-			}
-			lineMat = new Material(shader)
-			{
-				hideFlags = HideFlags.HideAndDontSave
-			};
-			lineMat.SetInt("_ZTest", 8);
-		}
-		lineMat.SetPass(0);
-		GL.PushMatrix();
-		GL.LoadPixelMatrix();
-		GL.Begin(1);
-		GL.Color(new Color(1f, 0.2f, 0.2f, 1f));
-		foreach (Collider2D hitter in hitters)
-		{
-			Outline(main, hitter);
-		}
-		GL.Color(new Color(0.3f, 1f, 0.3f, 1f));
-		foreach (Collider2D heroBox in heroBoxes)
-		{
-			Outline(main, heroBox);
-		}
-		GL.End();
-		GL.PopMatrix();
-	}
-
-	private static void Outline(Camera cam, Collider2D c)
-	{
-		if (c == null)
-		{
-			return;
-		}
-		Transform transform = c.transform;
-		pts.Clear();
-		BoxCollider2D boxCollider2D = c as BoxCollider2D;
-		CircleCollider2D circleCollider2D = c as CircleCollider2D;
-		PolygonCollider2D polygonCollider2D = c as PolygonCollider2D;
-		if (boxCollider2D != null)
-		{
-			Vector2 offset = boxCollider2D.offset;
-			Vector2 vector = boxCollider2D.size * 0.5f;
-			Loop(cam, transform, new Vector2[4]
-			{
-				offset + new Vector2(0f - vector.x, 0f - vector.y),
-				offset + new Vector2(vector.x, 0f - vector.y),
-				offset + new Vector2(vector.x, vector.y),
-				offset + new Vector2(0f - vector.x, vector.y)
-			});
-		}
-		else if (circleCollider2D != null)
-		{
-			Vector2[] array = new Vector2[20];
-			for (int i = 0; i < 20; i++)
-			{
-				float f = (float)i * MathF.PI * 2f / 20f;
-				array[i] = circleCollider2D.offset + new Vector2(Mathf.Cos(f), Mathf.Sin(f)) * circleCollider2D.radius;
-			}
-			Loop(cam, transform, array);
-		}
-		else if (polygonCollider2D != null)
-		{
-			for (int j = 0; j < polygonCollider2D.pathCount; j++)
-			{
-				Vector2[] path = polygonCollider2D.GetPath(j);
-				for (int k = 0; k < path.Length; k++)
-				{
-					path[k] += polygonCollider2D.offset;
-				}
-				Loop(cam, transform, path);
-			}
-		}
-		else
-		{
-			Bounds bounds = c.bounds;
-			Vector3 min = bounds.min;
-			Vector3 max = bounds.max;
-			Line(cam, new Vector3(min.x, min.y), new Vector3(max.x, min.y));
-			Line(cam, new Vector3(max.x, min.y), new Vector3(max.x, max.y));
-			Line(cam, new Vector3(max.x, max.y), new Vector3(min.x, max.y));
-			Line(cam, new Vector3(min.x, max.y), new Vector3(min.x, min.y));
-		}
-	}
-
-	private static void Loop(Camera cam, Transform t, Vector2[] local)
-	{
-		if (local != null && local.Length >= 2)
-		{
-			for (int i = 0; i < local.Length; i++)
-			{
-				Line(cam, t.TransformPoint(local[i]), t.TransformPoint(local[(i + 1) % local.Length]));
-			}
-		}
-	}
-
-	private static void Line(Camera cam, Vector3 a, Vector3 b)
-	{
-		Vector3 vector = cam.WorldToScreenPoint(a);
-		Vector3 vector2 = cam.WorldToScreenPoint(b);
-		GL.Vertex3(vector.x, vector.y, 0f);
-		GL.Vertex3(vector2.x, vector2.y, 0f);
 	}
 }

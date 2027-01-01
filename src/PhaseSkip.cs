@@ -114,7 +114,7 @@ internal static class PhaseSkip
 			return;
 		}
 		float unscaledTime = Time.unscaledTime;
-		if (unscaledTime > until || !Runner.Active)
+		if (unscaledTime > until || !Runner.InFight)
 		{
 			Finish();
 			return;

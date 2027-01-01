@@ -52,6 +52,7 @@ namespace Encore
             if (found.Count == 0)
                 Plugin.Log.LogWarning("Годхом не найден: нужен Gods of Pharloom или Symphony of Pharloom (0.0.94 и новее). Сегменты запускать нечем.");
             else Use(found[found.Count - 1]);
+            QoL.PatchHalls();
         }
 
         static void Try(string name, Func<Hall> make)
@@ -82,7 +83,7 @@ namespace Encore
         /// Стоят оба: берём тот, в чьём зале сейчас Хорнет. Посреди сегмента не меняем.
         internal static void Look(bool atOnce)
         {
-            if (found.Count < 2 || Runner.Started || BossFx.HoldsTable) return;
+            if (found.Count < 2 || Runner.Started || StatueFight.Tuned || BossFx.HoldsTable) return;
             float now = Time.unscaledTime;
             if (!atOnce && now < nextLook) return;
             nextLook = now + LookEvery;
@@ -115,6 +116,32 @@ namespace Encore
         internal abstract bool CanMove { get; }
         internal abstract void Restart(BossScene[] seq, string[] difficulties);
         internal abstract void End();
+        /// Можно ли с этого места начать забег (стоит ли Хорнет в нужной комнате и ничего ли не идёт).
+        internal virtual bool CanStart(Vector3 hero) { return true; }
+
+        // ---- бой от статуи (StatueFight.cs) ----------------------------------------
+
+        /// Бой, который игрок начал у статуи. null: его нет или годхом о нём не говорит.
+        internal virtual BossScene Statue { get { return null; } }
+        internal virtual string StatueDifficulty { get { return Tokens.Attuned; } }
+        /// Не ставить отметку у статуи за нынешний бой.
+        internal virtual void NoMark() { }
+        /// Начать тот же бой заново: из боя или из Зала. false: сейчас нельзя.
+        internal virtual bool RestartStatue() { return false; }
+        /// Годхом сам спрашивает о повторе после смерти, возвращать бой из Зала не нужно.
+        internal virtual bool RestartsItself { get { return false; } }
+
+        // ---- быстрый переход (Places.cs) --------------------------------------------
+
+        /// Умеет ли годхом сам перевести Хорнет в другую свою комнату.
+        internal virtual bool HasPlaces { get { return false; } }
+        internal virtual bool InAtrium { get { return false; } }
+        /// Ближайшая к Хорнет дверь симфонии, например «Door_P3». null: не знаем.
+        internal virtual string NearestDoor() { return null; }
+        /// place: Places.HallPlace или имя двери Атриума. null: пошли, иначе причина для игрока.
+        internal virtual string Go(string place) { return ""; }
+        internal virtual bool HasStatue(string boss) { return false; }
+        internal virtual string GoStatue(string boss) { return ""; }
 
         internal abstract IEnumerable<string> HpDiffs(string key);
         internal abstract int PhaseCount(string key);              // 0: такой строки нет
